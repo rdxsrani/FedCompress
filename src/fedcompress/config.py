@@ -27,6 +27,7 @@ def defaults():
         "cluster-learning-rate": 0.0005,
         "server-learning-rate": 0.0001,
         "temperature": 2.0,
+        "confidence-weighted-kd": False,
         "min-clusters": 8,
         "max-clusters": 30,
         "cluster-step": 1,
@@ -109,6 +110,12 @@ def validate(cfg):
         raise ValueError("device must be cpu, cuda or mps")
     for key in ("data-root", "model-root", "output"):
         cfg[key] = str(Path(cfg[key]).expanduser().resolve())
+    if type(cfg["confidence-weighted-kd"]) is not bool:
+        raise ValueError("confidence-weighted-kd must be boolean")
+    if cfg["confidence-weighted-kd"] and cfg["method"] != "fedcompress":
+        raise ValueError(
+            "Confidence-weighted KD requires fedcompress method"
+        )
     return cfg
 
 
@@ -117,6 +124,13 @@ def parser():
         description="Launch FedCompress or its baselines as a native Flower App."
     )
     for key, value in defaults().items():
+        if isinstance(value, bool):
+            p.add_argument(
+                "--" + key,
+                action="store_true",
+                default=value
+            )
+        continue
         options = {"type": type(value), "default": value}
         if key == "method":
             options["choices"] = METHODS
