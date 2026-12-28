@@ -2,6 +2,7 @@
 
 import copy
 import random
+import math
 
 import numpy as np
 import torch
@@ -54,6 +55,77 @@ def distillation_loss(student, teacher, temperature=2.0):
             reduction="batchmean",
         )
         * temperature**2
+    )
+
+def confidence_weighted_distillation_loss(
+    student_logits,
+    teacher_logits,
+    temperature=2.0,
+    eps=1e-8
+):
+    if temperature <= 0:
+        raise ValueError("Temperature must be positive")
+
+    num_classes = teacher_logits.shape[-1]
+
+    if num_classes <= 1:
+        raise ValueError("At least two classes are required")
+
+    # Calculate teacher confidence using untempered probabilities
+    with torch.no_grad():
+        teacher_prob = F.softmax(teacher_logits.detach(), dim=-1)
+
+        entropy = -(
+            teacher_prob *
+            torch.log(teacher_prob.clamp_min(eps))
+        ).sum(dim=-1)
+
+        normalized_entropy = entropy / math.log(num_classes)
+
+        confidence = (
+            1.0 - normalized_entropy
+        ).clamp(0.0, 1.0)
+
+        # Temperature-scaled teacher distribution
+        teacher_soft = F.softmax(
+            teacher_logits.detach() / temperature,
+            dim=-1
+        )
+
+    # Student distribution
+    student_log_soft = F.log_softmax(
+        student_logits / temperature,
+        dim=-1
+    )
+
+    # KL divergence for each individual sample
+    per_sample_kl = F.kl_div(
+        student_log_soft,
+        teacher_soft,
+        reduction="none"
+    ).sum(dim=-1)
+
+    # Confidence-weighted KL
+    confidence_sum = confidence.sum()
+
+    weighted_kl = (
+        (confidence * per_sample_kl).sum()
+        / confidence_sum.clamp_min(eps)
+    )
+
+    # Fallback if all samples have zero confidence
+    unweighted_kl = per_sample_kl.mean()
+
+    kd_loss = torch.where(
+        confidence_sum > eps,
+        weighted_kl,
+        unweighted_kl
+    )
+
+    return (
+        kd_loss * temperature**2,
+        confidence.mean(),
+        normalized_entropy.mean()
     )
 
 
@@ -137,40 +209,110 @@ def train_client(model, train, valid, cfg, clusters, round_id, cid):
 def self_compress(model, auxiliary, cfg, clusters, round_id):
     seed = cfg["seed"] + 200003 * round_id
     seed_everything(seed, cfg["torch-threads"])
+
     target = device(cfg["device"])
-    # Teacher is never updated, including its BatchNorm buffers.
-    teacher = copy.deepcopy(model).to(target).eval().requires_grad_(False)
+
+    use_cw = bool(
+        cfg.get(
+            "confidence_weighted_kd",
+            cfg.get("confidence-weighted-kd", False)
+        )
+    )
+
+    # Frozen teacher
+    teacher = copy.deepcopy(model).to(target).eval()
+    teacher.requires_grad_(False)
+
+    # Compressed student
     student = copy.deepcopy(model).to(target)
     cluster_model(student, clusters, seed)
+
     optimizer = torch.optim.Adam(
         (p for p in student.parameters() if p.requires_grad),
         lr=cfg["server-learning-rate"],
         eps=1e-7,
     )
+
     data = loader(
-        auxiliary, cfg["server-batch-size"], seed, True, cfg["dataset"] in AUDIO
+        auxiliary,
+        cfg["server-batch-size"],
+        seed,
+        True,
+        cfg["dataset"] in AUDIO
     )
+
     total_loss = 0.0
     count = 0
+
+    confidence_total = 0.0
+    entropy_total = 0.0
+
     for _ in range(cfg["server-epochs"]):
         student.train()
+
         total_loss = 0.0
         count = 0
+        confidence_total = 0.0
+        entropy_total = 0.0
+
         for x in data:
             x = x.to(target)
+
             with torch.no_grad():
                 targets = teacher(x)
+
             optimizer.zero_grad(set_to_none=True)
-            loss = distillation_loss(student(x), targets, cfg["temperature"])
+
+            student_logits = student(x)
+
+            if use_cw:
+                loss, confidence, entropy = (
+                    confidence_weighted_distillation_loss(
+                        student_logits,
+                        targets,
+                        cfg["temperature"]
+                    )
+                )
+
+                confidence_total += (
+                    float(confidence.detach()) * len(x)
+                )
+
+                entropy_total += (
+                    float(entropy.detach()) * len(x)
+                )
+
+            else:
+                loss = distillation_loss(
+                    student_logits,
+                    targets,
+                    cfg["temperature"]
+                )
+
             if not torch.isfinite(loss):
-                raise FloatingPointError("Nonfinite server loss")
+                raise FloatingPointError(
+                    "Nonfinite server loss"
+                )
+
             loss.backward()
             optimizer.step()
+
             total_loss += float(loss.detach()) * len(x)
             count += len(x)
+
     if not count:
         raise ValueError("Empty auxiliary dataset")
-    return strip_clustering(student).cpu(), {
+
+    metrics = {
         "distillation-loss": total_loss / count,
         "auxiliary-examples": len(auxiliary),
     }
+
+    if use_cw:
+        metrics.update({
+            "distillation-type": "confidence-weighted",
+            "mean-teacher-confidence": confidence_total / count,
+            "mean-normalized-entropy": entropy_total / count,
+        })
+
+    return strip_clustering(student).cpu(), metrics
