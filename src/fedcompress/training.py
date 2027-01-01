@@ -374,4 +374,3 @@ def self_compress(model, auxiliary, cfg, clusters, round_id):
         })
 
     return strip_clustering(student).cpu(), metrics
-    return strip_clustering(student).cpu(), metrics
