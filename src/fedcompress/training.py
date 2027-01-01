@@ -57,6 +57,7 @@ def distillation_loss(student, teacher, temperature=2.0):
         * temperature**2
     )
 
+
 def confidence_weighted_distillation_loss(
     student,
     teacher,
@@ -91,6 +92,11 @@ def confidence_weighted_distillation_loss(
             1.0 - normalized_entropy
         ).clamp(0.0, 1.0)
 
+        # Normalize confidence weights per batch
+        normalized_confidence = (
+            confidence / confidence.mean().clamp_min(eps)
+        )
+
         teacher_soft = F.softmax(
             teacher.detach() / temperature,
             dim=-1
@@ -108,9 +114,9 @@ def confidence_weighted_distillation_loss(
         reduction="none"
     ).sum(dim=-1)
 
-    # Absolute confidence weighting
+    # Normalized confidence-weighted loss
     weighted_loss = (
-        confidence * per_sample_kl
+        normalized_confidence * per_sample_kl
     ).mean() * temperature**2
 
     return (
@@ -118,6 +124,7 @@ def confidence_weighted_distillation_loss(
         confidence.mean(),
         normalized_entropy.mean()
     )
+
 
 # def confidence_weighted_distillation_loss(
 #     student_logits,
