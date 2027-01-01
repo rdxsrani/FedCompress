@@ -119,6 +119,8 @@ def validate(cfg):
     return cfg
 
 
+
+
 def parser():
     p = argparse.ArgumentParser(
         description="Launch FedCompress or its baselines as a native Flower App."
@@ -133,10 +135,7 @@ def parser():
             )
             continue
 
-        options = {
-            "type": type(value),
-            "default": value
-        }
+        options = {"type": type(value), "default": value}
 
         if key == "method":
             options["choices"] = METHODS
@@ -162,6 +161,7 @@ def parser():
     p.add_argument("--dry-run", action="store_true")
 
     return p
+
 
 def build_config(args):
     cfg = {key: getattr(args, key.replace("-", "_")) for key in defaults()}
