@@ -198,6 +198,42 @@ def confidence_weighted_distillation_loss(
 #     )
 
 
+def hybrid_distillation_loss(
+    student,
+    teacher,
+    temperature=2.0,
+    alpha=0.5,
+    eps=1e-8
+):
+    if not 0.0 <= alpha <= 1.0:
+        raise ValueError("Alpha must be between 0 and 1")
+
+    # Standard KD loss
+    standard_loss = distillation_loss(
+        student,
+        teacher,
+        temperature
+    )
+
+    # Normalized confidence-weighted KD loss
+    weighted_loss, confidence, entropy = (
+        confidence_weighted_distillation_loss(
+            student,
+            teacher,
+            temperature,
+            eps
+        )
+    )
+
+    # Hybrid objective
+    loss = (
+        (1.0 - alpha) * standard_loss
+        + alpha * weighted_loss
+    )
+
+    return loss, confidence, entropy
+
+
 @torch.no_grad()
 def evaluate(model, dataset, cfg):
     model.eval()
