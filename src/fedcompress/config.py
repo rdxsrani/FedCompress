@@ -123,6 +123,7 @@ def parser():
     p = argparse.ArgumentParser(
         description="Launch FedCompress or its baselines as a native Flower App."
     )
+
     for key, value in defaults().items():
         if isinstance(value, bool):
             p.add_argument(
@@ -130,27 +131,37 @@ def parser():
                 action="store_true",
                 default=value
             )
-        continue
-        options = {"type": type(value), "default": value}
+            continue
+
+        options = {
+            "type": type(value),
+            "default": value
+        }
+
         if key == "method":
             options["choices"] = METHODS
+
         if key == "dataset":
             options["choices"] = tuple(CLASSES)
+
         if key == "device":
             options.update(
                 choices=("cpu", "cuda", "mps"),
                 default="cuda" if torch.cuda.is_available() else "cpu",
             )
+
         if key == "output":
             options["default"] = None
+
         p.add_argument("--" + key, **options)
+
     p.add_argument("--parallel-clients", type=int, default=1)
     p.add_argument("--client-cpus", type=int, default=1)
     p.add_argument("--client-gpus", type=float)
     p.add_argument("--superlink", default="local")
     p.add_argument("--dry-run", action="store_true")
-    return p
 
+    return p
 
 def build_config(args):
     cfg = {key: getattr(args, key.replace("-", "_")) for key in defaults()}
