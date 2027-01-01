@@ -365,10 +365,11 @@ def self_compress(model, auxiliary, cfg, clusters, round_id):
 
             if use_cw:
                 loss, confidence, entropy = (
-                    confidence_weighted_distillation_loss(
+                    hybrid_distillation_loss(
                         student_logits,
                         targets,
-                        cfg["temperature"]
+                        cfg["temperature"],
+                        alpha=0.5
                     )
                 )
 
