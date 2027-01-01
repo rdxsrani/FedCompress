@@ -139,16 +139,13 @@ def parser():
 
         if key == "method":
             options["choices"] = METHODS
-
         if key == "dataset":
             options["choices"] = tuple(CLASSES)
-
         if key == "device":
             options.update(
                 choices=("cpu", "cuda", "mps"),
                 default="cuda" if torch.cuda.is_available() else "cpu",
             )
-
         if key == "output":
             options["default"] = None
 
